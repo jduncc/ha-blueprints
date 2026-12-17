@@ -323,9 +323,17 @@ variables:
     {{ ns.out | sort }}
 
   pending_updates: >-
+    {% set groups = {'hassio': 'Home Assistant', 'marketplace': 'Marketplace / Custom Integrations',
+         'hacs': 'HACS', 'synology_dsm': 'Synology NAS', 'esphome': 'ESPHome Devices',
+         'frigate': 'Frigate', 'matter': 'Matter Devices', 'mqtt': 'Zigbee / MQTT Devices',
+         'zha': 'Zigbee Devices', 'unifi': 'UniFi Network', 'unifiprotect': 'UniFi Protect',
+         'wled': 'WLED', 'shelly': 'Shelly', 'proxmoxve': 'Proxmox'} %}
     {% set ns = namespace(out=[]) %}
     {% for s in states.update | selectattr('state', 'eq', 'on') | rejectattr('entity_id', 'in', ignored) %}
-      {% set ns.out = ns.out + [(s.attributes.title or s.name) ~ ': '
+      {% set ce = config_entry_id(s.entity_id) %}
+      {% set dom = config_entry_attr(ce, 'domain') if ce else 'other' %}
+      {% set g = groups.get(dom, (config_entry_attr(ce, 'title') if ce else '') or (dom | replace('_', ' ') | title)) %}
+      {% set ns.out = ns.out + [g ~ '::' ~ (s.attributes.title or s.name) ~ ': '
            ~ (s.attributes.installed_version or '?') ~ ' -> ' ~ (s.attributes.latest_version or '?')] %}
     {% endfor %}
     {{ ns.out | sort }}
@@ -377,8 +385,12 @@ variables:
     {% endif %}
     {%- if pending_updates | count > 0 %}
     UPDATES AVAILABLE: {{ pending_updates | count }}
-    {%- for u in pending_updates %}
-    - {{ u }}
+    {%- set ns_g = namespace(last='') %}
+    {%- for u in pending_updates %}{% set g, item = u.split('::', 1) %}
+    {%- if g != ns_g.last %}
+      {{ g }}
+    {%- set ns_g.last = g %}{% endif %}
+      - {{ item }}
     {%- endfor %}
     {% endif %}
     BACKUPS{% if backup_critical %} - CRITICAL{% endif %}
@@ -452,7 +464,15 @@ variables:
     {%- if low_batteries | count %}{{ section('Low Batteries', '#EF4444', low_batteries, '&#128267;', '/config/entities') }}{% endif %}
     {%- if unavailable_devices | count %}{{ section('Unavailable Devices', '#F59E0B', unavailable_devices, '&#9888;&#65039;', '/config/devices/dashboard') }}{% endif %}
     {%- if stale_temps | count %}{{ section('Temperature Sensors Not Changing (' ~ stale_temp_hours ~ '+ h)', '#8B5CF6', stale_temps, '&#127777;&#65039;', '/config/entities') }}{% endif %}
-    {%- if pending_updates | count %}{{ section('Updates Available', '#3B82F6', pending_updates, '&#11014;&#65039;', '/config/updates') }}{% endif %}
+    {%- if pending_updates | count %}
+    <tr><td style="padding:8px 24px;"><table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="border:1px solid #E2E8F0;border-radius:12px;border-left:4px solid #3B82F6;"><tr><td style="padding:14px 16px 6px;font-family:{{ font }};font-size:15px;font-weight:700;color:#0F172A;">&#11014;&#65039;&nbsp; Updates Available <span style="display:inline-block;background:#3B82F6;color:#fff;border-radius:999px;font-size:11px;padding:2px 8px;margin-left:6px;vertical-align:middle;">{{ pending_updates | count }}</span>{% if url %}<a href="{{ url }}/config/updates" style="float:right;font-size:12px;font-weight:600;color:#3B82F6;text-decoration:none;">View &rarr;</a>{% endif %}</td></tr>
+    {%- set ug = namespace(last='') %}
+    {%- for u in pending_updates %}{% set g, item = u.split('::', 1) %}{% set parts = item.split(': ', 1) %}
+    {%- if g != ug.last %}<tr><td style="padding:10px 16px 4px;font-family:{{ font }};font-size:11px;font-weight:700;letter-spacing:.08em;text-transform:uppercase;color:#3B82F6;border-top:1px solid #F1F5F9;">{{ g }}</td></tr>{% set ug.last = g %}{% endif %}
+    <tr><td style="padding:5px 16px 5px 26px;"><table role="presentation" width="100%" cellpadding="0" cellspacing="0"><tr><td style="font-family:{{ font }};font-size:14px;color:#334155;">{{ parts[0] }}</td>{% if parts | count > 1 %}<td align="right" style="font-family:{{ font }};font-size:13px;color:#64748B;white-space:nowrap;">{{ parts[1] | replace(' -> ', ' &rarr; ') }}</td>{% endif %}</tr></table></td></tr>
+    {%- endfor %}
+    <tr><td style="height:8px;font-size:0;">&nbsp;</td></tr></table></td></tr>
+    {%- endif %}
     <tr><td style="padding:8px 24px 4px;"><table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="background:#F8FAFC;border:1px solid #E2E8F0;border-radius:12px;"><tr><td style="padding:16px;font-family:{{ font }};">
     <div style="font-size:12px;letter-spacing:.1em;text-transform:uppercase;color:#64748B;font-weight:700;">System</div>
     <div style="font-size:14px;color:#0F172A;margin-top:12px;font-weight:600;">Disk &middot; {{ dpct | round(1) }}% used</div>

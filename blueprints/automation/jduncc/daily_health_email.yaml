@@ -145,6 +145,34 @@ blueprint:
       default: 8
       selector:
         number: { min: 1, max: 72, unit_of_measurement: h }
+    unavailable_domains:
+      name: Unavailable Check, Device Types
+      description: A device is checked if it has an entity of one of these types.
+      default: [light, switch, lock, camera, cover, fan, climate, valve, siren, alarm_control_panel]
+      selector:
+        text:
+          multiple: true
+    unavailable_sensor_classes:
+      name: Unavailable Check, Sensor Classes
+      description: Binary sensor classes that make a device count (motion, door, etc.).
+      default: [motion, occupancy, presence, door, window, opening, garage_door, moisture, smoke, gas, safety, vibration, tamper]
+      selector:
+        text:
+          multiple: true
+    unavailable_include_integrations:
+      name: Unavailable Check, Always Include Integrations
+      description: Devices from these integrations are always checked.
+      default: [esphome, zha, matter, shelly, unifiprotect, ring, ecobee, homekit_controller]
+      selector:
+        text:
+          multiple: true
+    unavailable_exclude_integrations:
+      name: Unavailable Check, Never Include Integrations
+      description: Devices from these integrations are never checked (TVs, speakers, phones, network ports).
+      default: [unifi, mobile_app, alexa_devices, alexa_media, webostv, androidtv, androidtv_remote, cast, sonos, dlna_dmr, apple_tv, roku, samsungtv, private_ble_device, bermuda, flightradar24, bluetooth, ibeacon, ping, nmap_tracker]
+      selector:
+        text:
+          multiple: true
     ignore_label:
       name: Ignore Label
       description: Devices or entities with this label are left out of every section.
@@ -208,6 +236,10 @@ variables:
   backup_missing: >-
     {{ backup_rows[0].missing if backup_rows | count > 0 else '' }}
   ignore_label: !input ignore_label
+  unavailable_domains: !input unavailable_domains
+  unavailable_sensor_classes: !input unavailable_sensor_classes
+  unavailable_include_integrations: !input unavailable_include_integrations
+  unavailable_exclude_integrations: !input unavailable_exclude_integrations
   stale_temp_hours: !input stale_temp_hours
 
   ignored: >-
@@ -255,13 +287,22 @@ variables:
     {% for d in seeds | map('device_id') | reject('none') | unique %}
       {% set ents = device_entities(d) | reject('in', ignored) | list %}
       {% if ents | count > 0 and ents | select('has_value') | list | count == 0 %}
-        {% set ns.out = ns.out + [(device_attr(d, 'name_by_user') or device_attr(d, 'name'))
-             ~ ' (' ~ (area_name(d) or 'no area') ~ ')'] %}
-      {% endif %}
-    {% endfor %}
-    {% for e in seeds %}
-      {% if device_id(e) is none %}
-        {% set ns.out = ns.out + [state_attr(e, 'friendly_name') or e] %}
+        {% set ints = device_attr(d, 'config_entries') | map('config_entry_attr', 'domain') | list %}
+        {% if ints | select('in', unavailable_exclude_integrations) | list | count == 0 %}
+          {% set n = namespace(ok = ints | select('in', unavailable_include_integrations) | list | count > 0) %}
+          {% for e in ents %}
+            {% set dom = e.split('.')[0] %}
+            {% if dom in unavailable_domains
+                  or (dom == 'binary_sensor' and (state_attr(e, 'device_class') in unavailable_sensor_classes
+                      or e is search(unavailable_sensor_classes | join('|')))) %}
+              {% set n.ok = true %}
+            {% endif %}
+          {% endfor %}
+          {% if n.ok %}
+            {% set ns.out = ns.out + [(device_attr(d, 'name_by_user') or device_attr(d, 'name'))
+                 ~ ' (' ~ (area_name(d) or 'no area') ~ ')'] %}
+          {% endif %}
+        {% endif %}
       {% endif %}
     {% endfor %}
     {{ ns.out | unique | sort }}

@@ -12,7 +12,7 @@ Needs a long-lived access token in /config/secrets.yaml:
 Output:
   state        number of backups found
   backups      newest first, up to 3: date, name, size_mb, locations,
-               missing (configured locations that do not have this backup)
+               missing (newest only: configured locations that do not have it)
   last_success last successful automatic backup (ISO time) or null
   agent_errors locations Home Assistant could not read
 """
@@ -65,16 +65,28 @@ def main():
     cfg = ((r.get("backup/config/info", {}) or {}).get("config", {}) or {})
     configured = (cfg.get("create_backup", {}) or {}).get("agent_ids", []) or []
 
+    kinds = {"google_drive": "Google Drive", "cloud": "Home Assistant Cloud",
+             "onedrive": "OneDrive", "backblaze_b2": "Backblaze B2", "aws_s3": "AWS S3",
+             "synology_dsm": "Synology", "webdav": "WebDAV", "sftp_storage": "SFTP"}
+
     def label(agent_id):
+        if agent_id == "hassio.local":
+            return "This server"
+        domain = agent_id.split(".", 1)[0]
         n = names.get(agent_id) or agent_id.split(".", 1)[-1]
+        if domain in kinds:
+            return kinds[domain]
         return n[:1].upper() + n[1:]
 
     backups = sorted(info.get("backups", []), key=lambda b: b.get("date", ""), reverse=True)
     out = []
-    for b in backups[:KEEP]:
+    for i, b in enumerate(backups[:KEEP]):
         held = b.get("agents", {}) or {}
         sizes = [v.get("size") or 0 for v in held.values()]
-        missing = [a for a in configured if a not in held] if b.get("with_automatic_settings") else []
+        # Only the newest backup is checked: older copies are pruned per location
+        # by each location's own retention, so gaps there are normal.
+        missing = ([a for a in configured if a not in held]
+                   if i == 0 and b.get("with_automatic_settings") else [])
         out.append({
             "date": b.get("date"),
             "name": b.get("name"),

@@ -1,20 +1,21 @@
 # Custom Sidebar (elchininet/custom-sidebar v18) - Tina instance
+# Arizona theme: copper/terracotta canyon sunset with turquoise accents.
 # Lives at /config/custom-sidebar-config.yaml (sensor method, not public).
-title: '🚐 Tina-HA'
+title: '🌵 Tina-HA'
 subtitle: 'Motorhome'
-title_color: '#FFFFFF'
-subtitle_color: 'rgba(255,255,255,0.75)'
-menu_background: '#6B21A8'
-sidebar_background: '#581C87'
-sidebar_border_color: '#6B21A8'
-sidebar_button_color: '#FFFFFF'
-text_color: 'rgba(255,255,255,0.88)'
-icon_color: 'rgba(255,255,255,0.75)'
+title_color: '#FFF7ED'
+subtitle_color: '#FDBA74'
+menu_background: 'linear-gradient(90deg, #C2410C 0%, #B45309 100%)'
+sidebar_background: 'linear-gradient(180deg, #9A3412 0%, #7C2D12 45%, #4A1D10 100%)'
+sidebar_border_color: '#C2410C'
+sidebar_button_color: '#FFF7ED'
+text_color: 'rgba(255,247,237,0.9)'
+icon_color: '#FDBA74'
 text_color_selected: '#FFFFFF'
-icon_color_selected: '#FFFFFF'
-selection_background: '#FFFFFF'
-selection_opacity: 0.18
-item_background_hover: '#FFFFFF'
-item_background_hover_opacity: 0.08
-divider_color: 'rgba(255,255,255,0.15)'
-info_color: 'rgba(255,255,255,0.6)'
+icon_color_selected: '#5EEAD4'
+selection_background: '#2DD4BF'
+selection_opacity: 0.22
+item_background_hover: '#FDBA74'
+item_background_hover_opacity: 0.12
+divider_color: 'rgba(253,186,116,0.25)'
+info_color: 'rgba(255,247,237,0.6)'

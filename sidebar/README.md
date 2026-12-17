@@ -18,5 +18,5 @@ Per instance:
 | Instance | Title | Color |
 |---|---|---|
 | JD | 🏠 JD-HA / Home | Blue #1E3A8A |
-| Tina | 🚐 Tina-HA / Motorhome | Purple #6B21A8 |
+| Tina | 🌵 Tina-HA / Motorhome | Arizona: copper canyon gradient, turquoise accents |
 | DEN | 🏡 DEN-HA / Den's House | Pink #9D174D |

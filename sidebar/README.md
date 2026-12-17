@@ -18,5 +18,5 @@ Per instance:
 | Instance | Title | Color |
 |---|---|---|
 | JD | 🏠 JD-HA / Home | Blue #1E3A8A |
-| Tina | 🚐 Tina-HA / Motorhome | Orange #9A3412 |
-| DEN | 🏡 DEN-HA / Den's House | Green #065F46 |
+| Tina | 🚐 Tina-HA / Motorhome | Purple #6B21A8 |
+| DEN | 🏡 DEN-HA / Den's House | Pink #9D174D |

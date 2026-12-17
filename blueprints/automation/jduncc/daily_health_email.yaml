@@ -36,24 +36,31 @@ blueprint:
             - { label: Friday, value: fri }
             - { label: Saturday, value: sat }
             - { label: Sunday, value: sun }
-    notify_entity:
-      name: Email Notify Entity
+    email_method:
+      name: Email Method
       description: >-
-        A notify entity for email (e.g. from the SMTP integration). Leave empty
-        if you use a notify action instead (below).
+        Google Mail sends through a Google Mail notify action (the message is
+        HTML). SMTP sends through an SMTP notify entity with an HTML body and a
+        plain-text fallback.
+      default: google_mail
+      selector:
+        select:
+          options:
+            - { label: Google Mail integration, value: google_mail }
+            - { label: SMTP integration, value: smtp }
+    notify_action:
+      name: Google Mail Notify Action
+      description: e.g. notify.jonathan_desrochers_gmail_com
+      default: ""
+      selector:
+        text:
+    smtp_entity:
+      name: SMTP Notify Entity
       default: []
       selector:
         entity:
           domain: notify
           multiple: true
-    notify_action:
-      name: Email Notify Action
-      description: >-
-        Used when no notify entity is set. The notify action name, e.g.
-        notify.jonathan_desrochers_gmail_com (Google Mail integration).
-      default: ""
-      selector:
-        text:
     battery_threshold:
       name: Battery Threshold (%)
       default: 20
@@ -131,8 +138,9 @@ triggers:
 variables:
   instance_name: !input instance_name
   always_day: !input always_send_weekday
-  notify_entity: !input notify_entity
+  email_method: !input email_method
   notify_action: !input notify_action
+  smtp_entity: !input smtp_entity
   battery_threshold: !input battery_threshold
   disk_threshold: !input disk_threshold
   disk_usage_sensor: !input disk_usage_sensor
@@ -259,6 +267,62 @@ variables:
 
     To leave something out of this report, give it the label "{{ ignore_label }}".
 
+  html: |-
+    {%- set ver = namespace(core='?', os='?', sup='?') -%}
+    {%- for s in states.update -%}
+    {%- if s.entity_id == 'update.home_assistant_core_update' %}{% set ver.core = s.attributes.installed_version %}{% endif -%}
+    {%- if s.entity_id == 'update.home_assistant_operating_system_update' %}{% set ver.os = s.attributes.installed_version %}{% endif -%}
+    {%- if s.entity_id == 'update.home_assistant_supervisor_update' %}{% set ver.sup = s.attributes.installed_version %}{% endif -%}
+    {%- endfor -%}
+    {%- set n = low_batteries | count + unavailable_devices | count + pending_updates | count + (1 if disk_alert else 0) -%}
+    {%- set font = "-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,Helvetica,Arial,sans-serif" -%}
+    {%- set accent = '#F59E0B' if has_alerts else '#10B981' -%}
+    {%- set dpct = [[disk_used_pct | float(0), 0] | max, 100] | min -%}
+    {%- set dcol = '#EF4444' if dpct >= 90 else ('#F59E0B' if dpct >= 80 else '#3B82F6') -%}
+    {%- macro tile(label, value, color) -%}
+    <td width="25%" style="padding:6px;"><table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="background:#F8FAFC;border:1px solid #E2E8F0;border-radius:12px;"><tr><td style="padding:14px 10px;text-align:center;font-family:{{ font }};"><div style="font-size:26px;font-weight:700;color:{{ color }};line-height:1.1;">{{ value }}</div><div style="font-size:11px;letter-spacing:.06em;text-transform:uppercase;color:#64748B;margin-top:6px;">{{ label }}</div></td></tr></table></td>
+    {%- endmacro -%}
+    {%- macro section(title, color, items, icon) -%}
+    <tr><td style="padding:8px 24px;"><table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="border:1px solid #E2E8F0;border-radius:12px;border-left:4px solid {{ color }};"><tr><td style="padding:14px 16px 6px;font-family:{{ font }};font-size:15px;font-weight:700;color:#0F172A;">{{ icon }}&nbsp; {{ title }} <span style="display:inline-block;background:{{ color }};color:#fff;border-radius:999px;font-size:11px;padding:2px 8px;margin-left:6px;vertical-align:middle;">{{ items | count }}</span></td></tr>
+    {%- for i in items %}{% set parts = i.split(': ', 1) %}<tr><td style="padding:7px 16px;font-family:{{ font }};font-size:14px;color:#334155;border-top:1px solid #F1F5F9;"><table role="presentation" width="100%" cellpadding="0" cellspacing="0"><tr><td style="font-family:{{ font }};font-size:14px;color:#334155;">{{ parts[0] }}</td>{% if parts | count > 1 %}<td align="right" style="font-family:{{ font }};font-size:13px;color:#64748B;white-space:nowrap;">{{ parts[1] | replace(' -> ', ' &rarr; ') }}</td>{% endif %}</tr></table></td></tr>{% endfor %}
+    <tr><td style="height:8px;font-size:0;">&nbsp;</td></tr></table></td></tr>
+    {%- endmacro -%}
+    <!DOCTYPE html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"></head>
+    <body style="margin:0;padding:0;background:#EEF2F7;">
+    <table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="background:#EEF2F7;"><tr><td align="center" style="padding:24px 12px;">
+    <table role="presentation" width="600" cellpadding="0" cellspacing="0" style="max-width:600px;width:100%;background:#FFFFFF;border-radius:16px;overflow:hidden;box-shadow:0 4px 18px rgba(15,23,42,.08);">
+    <tr><td style="background:#0F172A;padding:24px;font-family:{{ font }};">
+    <table role="presentation" width="100%" cellpadding="0" cellspacing="0"><tr>
+    <td style="font-family:{{ font }};"><div style="font-size:12px;letter-spacing:.12em;text-transform:uppercase;color:#94A3B8;">Daily Health Report</div><div style="font-size:24px;font-weight:700;color:#FFFFFF;margin-top:4px;">{{ instance_name }}-HA</div><div style="font-size:13px;color:#CBD5E1;margin-top:4px;">{{ now().strftime('%A, %B %-d, %Y &middot; %-I:%M %p') }}</div></td>
+    <td align="right" valign="top"><span style="display:inline-block;background:{{ accent }};color:#0F172A;font-family:{{ font }};font-size:13px;font-weight:700;border-radius:999px;padding:7px 14px;white-space:nowrap;">{{ (n ~ (' item needs attention' if n == 1 else ' items need attention')) if has_alerts else 'All good' }}</span></td>
+    </tr></table></td></tr>
+    <tr><td style="padding:16px 18px 4px;"><table role="presentation" width="100%" cellpadding="0" cellspacing="0"><tr>
+    {{ tile('Low Batteries', low_batteries | count, '#EF4444' if low_batteries | count else '#10B981') }}
+    {{ tile('Offline', unavailable_devices | count, '#F59E0B' if unavailable_devices | count else '#10B981') }}
+    {{ tile('Updates', pending_updates | count, '#3B82F6' if pending_updates | count else '#10B981') }}
+    {{ tile('Disk Free', (disk_free_pct | round(0) | int ~ '%') if disk_free_pct >= 0 else '?', '#EF4444' if disk_alert else '#10B981') }}
+    </tr></table></td></tr>
+    {%- if not has_alerts %}
+    <tr><td style="padding:8px 24px;"><table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="background:#ECFDF5;border:1px solid #A7F3D0;border-radius:12px;"><tr><td style="padding:16px;font-family:{{ font }};font-size:15px;color:#065F46;">&#10004;&nbsp; Nothing needs attention today.</td></tr></table></td></tr>
+    {%- endif %}
+    {%- if disk_alert %}{{ section('Low Disk Space', '#EF4444', ['Free space: ' ~ disk_free_pct ~ '% (alert below ' ~ disk_threshold ~ '%)'], '&#128190;') }}{% endif %}
+    {%- if low_batteries | count %}{{ section('Low Batteries', '#EF4444', low_batteries, '&#128267;') }}{% endif %}
+    {%- if unavailable_devices | count %}{{ section('Unavailable Devices', '#F59E0B', unavailable_devices, '&#9888;&#65039;') }}{% endif %}
+    {%- if pending_updates | count %}{{ section('Updates Available', '#3B82F6', pending_updates, '&#11014;&#65039;') }}{% endif %}
+    <tr><td style="padding:8px 24px 4px;"><table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="background:#F8FAFC;border:1px solid #E2E8F0;border-radius:12px;"><tr><td style="padding:16px;font-family:{{ font }};">
+    <div style="font-size:12px;letter-spacing:.1em;text-transform:uppercase;color:#64748B;font-weight:700;">System</div>
+    <div style="font-size:14px;color:#0F172A;margin-top:12px;font-weight:600;">Disk &middot; {{ dpct | round(1) }}% used</div>
+    <table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="margin-top:8px;background:#E2E8F0;border-radius:999px;"><tr><td width="{{ dpct | round(0) | int }}%" style="background:{{ dcol }};height:10px;border-radius:999px;font-size:0;line-height:0;">&nbsp;</td><td style="font-size:0;line-height:0;">&nbsp;</td></tr></table>
+    <div style="font-size:13px;color:#475569;margin-top:8px;">{{ states(disk_used_sensor) }} {{ state_attr(disk_used_sensor, 'unit_of_measurement') or '' }} used &middot; {{ states(disk_free_sensor) }} {{ state_attr(disk_free_sensor, 'unit_of_measurement') or '' }} free ({{ disk_free_pct }}%)</div>
+    <table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="margin-top:14px;font-family:{{ font }};font-size:13px;color:#334155;">
+    <tr><td style="padding:4px 0;color:#64748B;">Home Assistant Core</td><td align="right" style="padding:4px 0;font-weight:600;">{{ ver.core }}</td></tr>
+    <tr><td style="padding:4px 0;color:#64748B;">Supervisor</td><td align="right" style="padding:4px 0;font-weight:600;">{{ ver.sup }}</td></tr>
+    <tr><td style="padding:4px 0;color:#64748B;">Operating System</td><td align="right" style="padding:4px 0;font-weight:600;">{{ ver.os }}</td></tr>
+    <tr><td style="padding:4px 0;color:#64748B;">Entities &middot; Automations</td><td align="right" style="padding:4px 0;font-weight:600;">{{ states | list | count }} &middot; {{ states.automation | list | count }}</td></tr>
+    </table></td></tr></table></td></tr>
+    <tr><td style="padding:16px 24px 24px;font-family:{{ font }};font-size:12px;color:#94A3B8;text-align:center;">To leave something out of this report, give it the label &ldquo;{{ ignore_label }}&rdquo;.<br>Sent by the Daily Health Email blueprint.</td></tr>
+    </table></td></tr></table></body></html>
+
 conditions: []
 
 actions:
@@ -271,20 +335,23 @@ actions:
         {% if trigger.id == 'disk_alert' %}{{ instance_name }}-HA disk usage just went above {{ trigger.above }}%.
         Now {{ disk_used_pct }}% used: {{ states(disk_used_sensor) }} {{ state_attr(disk_used_sensor, 'unit_of_measurement') or '' }} used, {{ states(disk_free_sensor) }} {{ state_attr(disk_free_sensor, 'unit_of_measurement') or '' }} free.
         Check Settings > System > Storage, old backups, and the recorder database.{% else %}{{ body }}{% endif %}
+      html: >-
+        {% if trigger.id == 'disk_alert' %}{% set f = "-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,Helvetica,Arial,sans-serif" %}<!DOCTYPE html><html><body style="margin:0;background:#EEF2F7;"><table role="presentation" width="100%" cellpadding="0" cellspacing="0"><tr><td align="center" style="padding:24px 12px;"><table role="presentation" width="600" cellpadding="0" cellspacing="0" style="max-width:600px;width:100%;background:#fff;border-radius:16px;overflow:hidden;"><tr><td style="background:#B91C1C;padding:24px;font-family:{{ f }};color:#fff;"><div style="font-size:12px;letter-spacing:.12em;text-transform:uppercase;opacity:.8;">Disk Alert</div><div style="font-size:24px;font-weight:700;margin-top:4px;">{{ instance_name }}-HA disk is {{ disk_used_pct | round(0) | int }}% full</div></td></tr><tr><td style="padding:24px;font-family:{{ f }};font-size:15px;color:#334155;line-height:1.5;">Disk usage just went above <b>{{ trigger.above }}%</b>.<br>{{ states(disk_used_sensor) }} {{ state_attr(disk_used_sensor, 'unit_of_measurement') or '' }} used &middot; {{ states(disk_free_sensor) }} {{ state_attr(disk_free_sensor, 'unit_of_measurement') or '' }} free ({{ disk_free_pct }}%).<br><br>Check Settings &rsaquo; System &rsaquo; Storage, old backups, and the recorder database.</td></tr></table></td></tr></table></body></html>{% else %}{{ html }}{% endif %}
   - condition: template
     value_template: "{{ send }}"
   - if:
       - condition: template
-        value_template: "{{ notify_entity | count > 0 }}"
+        value_template: "{{ email_method == 'smtp' }}"
     then:
-      - action: notify.send_message
+      - action: smtp.send_message
         target:
-          entity_id: "{{ notify_entity }}"
+          entity_id: "{{ smtp_entity }}"
         data:
           title: "{{ subject }}"
           message: "{{ body }}"
+          html: "{{ html }}"
     else:
       - action: "{{ notify_action }}"
         data:
           title: "{{ subject }}"
-          message: "{{ body }}"
+          message: "{{ html }}"

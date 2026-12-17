@@ -13,6 +13,8 @@ Sends a daily email (default 8:00 AM) when something needs attention:
 - Devices with no value for 1+ hour (all of the device's entities unavailable)
 - Pending updates (Core, OS, add-ons, integrations, device firmware)
 
+The email is a modern HTML layout (summary tiles, color-coded sections, disk usage bar) and works with the Google Mail integration or the SMTP integration (HTML with a plain-text fallback).
+
 It always sends on Sunday, even with nothing to report. Every email ends with a
 system section: disk used/free and percentages, Core / Supervisor / OS versions,
 and entity and automation counts.

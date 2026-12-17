@@ -1,0 +1,13 @@
+# Custom Sidebar config loader (sensor method). Copy to /config/packages/custom_sidebar.yaml
+# Reads /config/custom-sidebar-config.yaml so the config is not publicly downloadable.
+command_line:
+  - sensor:
+      name: Custom Sidebar Configuration
+      unique_id: custom_sidebar_configuration
+      command: >-
+        python3 -c "import json; from homeassistant.util.yaml import load_yaml;
+        print(json.dumps({'config': load_yaml('/config/custom-sidebar-config.yaml')}))"
+      value_template: "OK"
+      json_attributes:
+        - config
+      scan_interval: 86400

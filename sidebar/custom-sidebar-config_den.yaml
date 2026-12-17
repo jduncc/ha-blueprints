@@ -1,7 +1,7 @@
 # Custom Sidebar (elchininet/custom-sidebar v18) - DEN instance
 # Lives at /config/custom-sidebar-config.yaml (sensor method, not public).
 title: '🏡 DEN-HA'
-subtitle: 'Den's House'
+subtitle: "Den's House"
 title_color: '#FFFFFF'
 subtitle_color: 'rgba(255,255,255,0.75)'
 menu_background: '#9D174D'

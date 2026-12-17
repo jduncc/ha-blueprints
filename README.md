@@ -22,7 +22,7 @@ It always sends on Sunday, even with nothing to report. Every email ends with a
 system section: disk used/free and percentages, Core / Supervisor / OS versions,
 and entity and automation counts.
 
-It also sends an immediate email when disk usage rises above 80%, 90% and 95%.
+It also sends an immediate email when disk usage rises above 90% and 95%; below that, disk space is covered by the regular email.
 
 Subject lines start with the instance short name, e.g. `JD-HA:`, `Tina-HA:`, `DEN-HA:`.
 

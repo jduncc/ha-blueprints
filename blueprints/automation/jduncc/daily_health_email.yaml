@@ -61,6 +61,14 @@ blueprint:
       default: ""
       selector:
         text:
+    email_to:
+      name: Send To (Google Mail)
+      description: Recipient email address(es) for the Google Mail method. SMTP uses the recipient set in the SMTP integration.
+      default: []
+      selector:
+        text:
+          type: email
+          multiple: true
     smtp_entity:
       name: SMTP Notify Entity
       default: []
@@ -81,17 +89,12 @@ blueprint:
         number: { min: 1, max: 100, unit_of_measurement: "%" }
     disk_alert_1:
       name: Disk Alert Level 1 (% used)
-      description: Send an immediate email when disk usage rises above this.
-      default: 80
+      description: Send an immediate email when disk usage rises above this. Below it, the daily/weekly email covers disk space.
+      default: 90
       selector:
         number: { min: 1, max: 100, unit_of_measurement: "%" }
     disk_alert_2:
       name: Disk Alert Level 2 (% used)
-      default: 90
-      selector:
-        number: { min: 1, max: 100, unit_of_measurement: "%" }
-    disk_alert_3:
-      name: Disk Alert Level 3 (% used)
       default: 95
       selector:
         number: { min: 1, max: 100, unit_of_measurement: "%" }
@@ -163,10 +166,6 @@ triggers:
     entity_id: !input disk_usage_sensor
     above: !input disk_alert_2
     id: disk_alert
-  - trigger: numeric_state
-    entity_id: !input disk_usage_sensor
-    above: !input disk_alert_3
-    id: disk_alert
 
 variables:
   instance_name: !input instance_name
@@ -174,6 +173,7 @@ variables:
   always_day: !input always_send_weekday
   email_method: !input email_method
   notify_action: !input notify_action
+  email_to: !input email_to
   smtp_entity: !input smtp_entity
   battery_threshold: !input battery_threshold
   disk_threshold: !input disk_threshold
@@ -458,3 +458,4 @@ actions:
         data:
           title: "{{ subject }}"
           message: "{{ html }}"
+          target: "{{ email_to }}"

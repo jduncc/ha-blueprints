@@ -1,0 +1,290 @@
+blueprint:
+  name: Daily Health Email
+  description: >-
+    Sends a daily health email for this Home Assistant instance. It goes out
+    only when something needs attention (low batteries, low disk space, devices
+    unavailable for a while, or pending updates), and always on Sunday. The
+    bottom of every email shows disk space, versions and other system info.
+
+    Exclude a device or entity by giving it the label you pick below
+    (default "Ignore Health").
+  domain: automation
+  source_url: https://github.com/jduncc/ha-blueprints/blob/main/blueprints/automation/jduncc/daily_health_email.yaml
+  input:
+    instance_name:
+      name: Instance Short Name
+      description: Subject prefix, e.g. JD, Tina, DEN gives "JD-HA:", "Tina-HA:", "DEN-HA:".
+      default: HA
+      selector:
+        text:
+    send_time:
+      name: Send Time
+      default: "08:00:00"
+      selector:
+        time:
+    always_send_weekday:
+      name: Always Send On
+      description: The email goes out on this day even with nothing to report.
+      default: sun
+      selector:
+        select:
+          options:
+            - { label: Monday, value: mon }
+            - { label: Tuesday, value: tue }
+            - { label: Wednesday, value: wed }
+            - { label: Thursday, value: thu }
+            - { label: Friday, value: fri }
+            - { label: Saturday, value: sat }
+            - { label: Sunday, value: sun }
+    notify_entity:
+      name: Email Notify Entity
+      description: >-
+        A notify entity for email (e.g. from the SMTP integration). Leave empty
+        if you use a notify action instead (below).
+      default: []
+      selector:
+        entity:
+          domain: notify
+          multiple: true
+    notify_action:
+      name: Email Notify Action
+      description: >-
+        Used when no notify entity is set. The notify action name, e.g.
+        notify.jonathan_desrochers_gmail_com (Google Mail integration).
+      default: ""
+      selector:
+        text:
+    battery_threshold:
+      name: Battery Threshold (%)
+      default: 20
+      selector:
+        number: { min: 1, max: 100, unit_of_measurement: "%" }
+    disk_threshold:
+      name: Disk Free Threshold (%)
+      description: Alert when free disk space is below this percentage.
+      default: 20
+      selector:
+        number: { min: 1, max: 100, unit_of_measurement: "%" }
+    disk_alert_1:
+      name: Disk Alert Level 1 (% used)
+      description: Send an immediate email when disk usage rises above this.
+      default: 80
+      selector:
+        number: { min: 1, max: 100, unit_of_measurement: "%" }
+    disk_alert_2:
+      name: Disk Alert Level 2 (% used)
+      default: 90
+      selector:
+        number: { min: 1, max: 100, unit_of_measurement: "%" }
+    disk_alert_3:
+      name: Disk Alert Level 3 (% used)
+      default: 95
+      selector:
+        number: { min: 1, max: 100, unit_of_measurement: "%" }
+    disk_usage_sensor:
+      name: Disk Usage Sensor (% used)
+      description: System Monitor "Disk usage /config".
+      selector:
+        entity: { domain: sensor }
+    disk_free_sensor:
+      name: Disk Free Sensor
+      description: System Monitor "Disk free /config".
+      selector:
+        entity: { domain: sensor }
+    disk_used_sensor:
+      name: Disk Used Sensor
+      description: System Monitor "Disk use /config".
+      selector:
+        entity: { domain: sensor }
+    unavailable_hours:
+      name: Unavailable For At Least (hours)
+      description: A device is listed only if all of its entities have had no value and at least one has been unavailable this long.
+      default: 1
+      selector:
+        number: { min: 0, max: 168, step: 0.5, unit_of_measurement: h }
+    ignore_label:
+      name: Ignore Label
+      description: Devices or entities with this label are left out of every section.
+      default: Ignore Health
+      selector:
+        text:
+
+mode: queued
+
+triggers:
+  - trigger: time
+    at: !input send_time
+    id: daily
+  - trigger: numeric_state
+    entity_id: !input disk_usage_sensor
+    above: !input disk_alert_1
+    id: disk_alert
+  - trigger: numeric_state
+    entity_id: !input disk_usage_sensor
+    above: !input disk_alert_2
+    id: disk_alert
+  - trigger: numeric_state
+    entity_id: !input disk_usage_sensor
+    above: !input disk_alert_3
+    id: disk_alert
+
+variables:
+  instance_name: !input instance_name
+  always_day: !input always_send_weekday
+  notify_entity: !input notify_entity
+  notify_action: !input notify_action
+  battery_threshold: !input battery_threshold
+  disk_threshold: !input disk_threshold
+  disk_usage_sensor: !input disk_usage_sensor
+  disk_free_sensor: !input disk_free_sensor
+  disk_used_sensor: !input disk_used_sensor
+  unavailable_hours: !input unavailable_hours
+  ignore_label: !input ignore_label
+
+  ignored: >-
+    {% set lid = label_id(ignore_label) %}
+    {% if lid %}
+      {% set ns = namespace(e=label_entities(lid)) %}
+      {% for d in label_devices(lid) %}{% set ns.e = ns.e + device_entities(d) %}{% endfor %}
+      {{ ns.e | unique | list }}
+    {% else %}[]{% endif %}
+
+  low_batteries: >-
+    {% set ns = namespace(out=[]) %}
+    {% for s in states.sensor
+         | selectattr('attributes.device_class', 'defined')
+         | selectattr('attributes.device_class', 'eq', 'battery')
+         | rejectattr('entity_id', 'in', ignored) %}
+      {% if is_number(s.state) and s.state | float < battery_threshold %}
+        {% set ns.out = ns.out + [s.name ~ ': ' ~ (s.state | float | round(0) | int) ~ '%'] %}
+      {% endif %}
+    {% endfor %}
+    {% for s in states.binary_sensor
+         | selectattr('attributes.device_class', 'defined')
+         | selectattr('attributes.device_class', 'eq', 'battery')
+         | selectattr('state', 'eq', 'on')
+         | rejectattr('entity_id', 'in', ignored) %}
+      {% set ns.out = ns.out + [s.name ~ ': low'] %}
+    {% endfor %}
+    {{ ns.out | sort }}
+
+  disk_used_pct: >-
+    {{ states(disk_usage_sensor) | float(-1) }}
+  disk_free_pct: >-
+    {{ (100 - disk_used_pct) | round(1) if disk_used_pct >= 0 else -1 }}
+  disk_alert: >-
+    {{ disk_free_pct >= 0 and disk_free_pct < disk_threshold }}
+
+  unavailable_devices: >-
+    {% set cut = now() - timedelta(hours = unavailable_hours | float(1)) %}
+    {% set seeds = states
+         | selectattr('state', 'eq', 'unavailable')
+         | selectattr('last_changed', 'lt', cut)
+         | rejectattr('entity_id', 'in', ignored)
+         | map(attribute = 'entity_id') | list %}
+    {% set ns = namespace(out=[]) %}
+    {% for d in seeds | map('device_id') | reject('none') | unique %}
+      {% set ents = device_entities(d) | reject('in', ignored) | list %}
+      {% if ents | count > 0 and ents | select('has_value') | list | count == 0 %}
+        {% set ns.out = ns.out + [(device_attr(d, 'name_by_user') or device_attr(d, 'name'))
+             ~ ' (' ~ (area_name(d) or 'no area') ~ ')'] %}
+      {% endif %}
+    {% endfor %}
+    {% for e in seeds %}
+      {% if device_id(e) is none %}
+        {% set ns.out = ns.out + [state_attr(e, 'friendly_name') or e] %}
+      {% endif %}
+    {% endfor %}
+    {{ ns.out | unique | sort }}
+
+  pending_updates: >-
+    {% set ns = namespace(out=[]) %}
+    {% for s in states.update | selectattr('state', 'eq', 'on') | rejectattr('entity_id', 'in', ignored) %}
+      {% set ns.out = ns.out + [(s.attributes.title or s.name) ~ ': '
+           ~ (s.attributes.installed_version or '?') ~ ' -> ' ~ (s.attributes.latest_version or '?')] %}
+    {% endfor %}
+    {{ ns.out | sort }}
+
+  has_alerts: >-
+    {{ low_batteries | count > 0 or disk_alert or unavailable_devices | count > 0
+       or pending_updates | count > 0 }}
+  is_always_day: >-
+    {{ now().strftime('%a') | lower == always_day }}
+
+  subject: >-
+    {% set n = low_batteries | count + unavailable_devices | count + pending_updates | count + (1 if disk_alert else 0) %}
+    {{ instance_name }}-HA: {{ (n ~ ' item' ~ ('s' if n != 1 else '') ~ ' need attention') if has_alerts else 'All good' }} ({{ now().strftime('%a %b %-d') }})
+
+  body: |-
+    {%- set ver = namespace(core='?', os='?', sup='?') -%}
+    {%- for s in states.update -%}
+    {%- if s.entity_id == 'update.home_assistant_core_update' %}{% set ver.core = s.attributes.installed_version %}{% endif -%}
+    {%- if s.entity_id == 'update.home_assistant_operating_system_update' %}{% set ver.os = s.attributes.installed_version %}{% endif -%}
+    {%- if s.entity_id == 'update.home_assistant_supervisor_update' %}{% set ver.sup = s.attributes.installed_version %}{% endif -%}
+    {%- endfor -%}
+    {{ instance_name }}-HA daily health report
+    {{ now().strftime('%A %B %-d, %Y %-I:%M %p') }}
+    {% if not has_alerts %}
+    Nothing needs attention today.
+    {% endif %}
+    {%- if disk_alert %}
+    LOW DISK SPACE
+    - Only {{ disk_free_pct }}% free (alert below {{ disk_threshold }}%)
+    {% endif %}
+    {%- if low_batteries | count > 0 %}
+    LOW BATTERIES (below {{ battery_threshold }}%): {{ low_batteries | count }}
+    {%- for b in low_batteries %}
+    - {{ b }}
+    {%- endfor %}
+    {% endif %}
+    {%- if unavailable_devices | count > 0 %}
+    UNAVAILABLE DEVICES (offline {{ unavailable_hours }}+ h): {{ unavailable_devices | count }}
+    {%- for d in unavailable_devices %}
+    - {{ d }}
+    {%- endfor %}
+    {% endif %}
+    {%- if pending_updates | count > 0 %}
+    UPDATES AVAILABLE: {{ pending_updates | count }}
+    {%- for u in pending_updates %}
+    - {{ u }}
+    {%- endfor %}
+    {% endif %}
+    ----------------------------------------
+    SYSTEM
+    Disk: {{ disk_used_pct }}% used, {{ disk_free_pct }}% free ({{ states(disk_used_sensor) }} {{ state_attr(disk_used_sensor, 'unit_of_measurement') or '' }} used, {{ states(disk_free_sensor) }} {{ state_attr(disk_free_sensor, 'unit_of_measurement') or '' }} free)
+    Home Assistant Core: {{ ver.core }}
+    Supervisor: {{ ver.sup }}
+    Operating System: {{ ver.os }}
+    Entities: {{ states | list | count }} | Automations: {{ states.automation | list | count }}
+
+    To leave something out of this report, give it the label "{{ ignore_label }}".
+
+conditions: []
+
+actions:
+  - variables:
+      send: >-
+        {{ trigger.id == 'disk_alert' or has_alerts or is_always_day }}
+      subject: >-
+        {% if trigger.id == 'disk_alert' %}{{ instance_name }}-HA: DISK {{ disk_used_pct | round(0) | int }}% FULL ({{ disk_free_pct }}% free){% else %}{{ subject }}{% endif %}
+      body: |-
+        {% if trigger.id == 'disk_alert' %}{{ instance_name }}-HA disk usage just went above {{ trigger.above }}%.
+        Now {{ disk_used_pct }}% used: {{ states(disk_used_sensor) }} {{ state_attr(disk_used_sensor, 'unit_of_measurement') or '' }} used, {{ states(disk_free_sensor) }} {{ state_attr(disk_free_sensor, 'unit_of_measurement') or '' }} free.
+        Check Settings > System > Storage, old backups, and the recorder database.{% else %}{{ body }}{% endif %}
+  - condition: template
+    value_template: "{{ send }}"
+  - if:
+      - condition: template
+        value_template: "{{ notify_entity | count > 0 }}"
+    then:
+      - action: notify.send_message
+        target:
+          entity_id: "{{ notify_entity }}"
+        data:
+          title: "{{ subject }}"
+          message: "{{ body }}"
+    else:
+      - action: "{{ notify_action }}"
+        data:
+          title: "{{ subject }}"
+          message: "{{ body }}"

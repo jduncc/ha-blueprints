@@ -1,0 +1,21 @@
+# Daily Health Email companion package.
+# Copy to /config/packages/health_email.yaml (packages must be enabled:
+#   homeassistant:
+#     packages: !include_dir_named packages
+# ) and copy health_backups.py to /config/scripts/health_backups.py.
+# Add a long-lived access token to /config/secrets.yaml as:
+#   health_email_token: <token>
+# Then restart Home Assistant. Creates sensor.health_backups.
+
+command_line:
+  - sensor:
+      name: Health Backups
+      unique_id: health_backups
+      command: "python3 /config/scripts/health_backups.py"
+      scan_interval: 1800
+      command_timeout: 30
+      value_template: "{{ value_json.count }}"
+      json_attributes:
+        - backups
+        - last_success
+        - agent_errors

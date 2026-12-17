@@ -110,12 +110,38 @@ blueprint:
       description: System Monitor "Disk use /config".
       selector:
         entity: { domain: sensor }
+    backup_last_success_sensor:
+      name: Last Successful Backup Sensor
+      description: Built-in Backup sensor "Last successful automatic backup".
+      default: sensor.backup_last_successful_automatic_backup
+      selector:
+        entity: { domain: sensor }
+    backup_summary_sensor:
+      name: Backup Summary Sensor (optional)
+      description: >-
+        sensor.health_backups from the companion package in the repo. Adds the
+        last 3 backups with date, size and location. Leave empty to skip.
+      default: ""
+      selector:
+        entity: { domain: sensor }
+    backup_max_days:
+      name: Backup Critical After (days)
+      description: Critical alert when the last successful backup is older than this.
+      default: 7
+      selector:
+        number: { min: 1, max: 60, unit_of_measurement: days }
     unavailable_hours:
       name: Unavailable For At Least (hours)
       description: A device is listed only if all of its entities have had no value and at least one has been unavailable this long.
       default: 1
       selector:
         number: { min: 0, max: 168, step: 0.5, unit_of_measurement: h }
+    stale_temp_hours:
+      name: Temperature Unchanged For (hours)
+      description: List temperature sensors whose reading has not changed in this many hours (stuck or not reporting).
+      default: 8
+      selector:
+        number: { min: 1, max: 72, unit_of_measurement: h }
     ignore_label:
       name: Ignore Label
       description: Devices or entities with this label are left out of every section.
@@ -155,7 +181,34 @@ variables:
   disk_free_sensor: !input disk_free_sensor
   disk_used_sensor: !input disk_used_sensor
   unavailable_hours: !input unavailable_hours
+  backup_last_success_sensor: !input backup_last_success_sensor
+  backup_summary_sensor: !input backup_summary_sensor
+  backup_max_days: !input backup_max_days
+
+  backup_last: >-
+    {% set t = as_datetime(states(backup_last_success_sensor)) %}
+    {% if t is none and backup_summary_sensor %}{% set t = as_datetime(state_attr(backup_summary_sensor, 'last_success')) %}{% endif %}
+    {{ t.isoformat() if t is not none else '' }}
+  backup_age_days: >-
+    {{ ((now() - as_datetime(backup_last)).total_seconds() / 86400) | round(1) if backup_last else -1 }}
+  backup_critical: >-
+    {{ backup_age_days < 0 or backup_age_days > backup_max_days }}
+  backup_rows: >-
+    {% set ns = namespace(out=[]) %}
+    {% for b in (state_attr(backup_summary_sensor, 'backups') if backup_summary_sensor else none) or [] %}
+      {% set d = as_datetime(b.date) %}
+      {% set ns.out = ns.out + [{
+        'when': as_local(d).strftime('%a %b %-d, %-I:%M %p') if d else b.date,
+        'size': ((b.size_mb / 1024) | round(2) ~ ' GB') if b.size_mb and b.size_mb >= 1024 else ((b.size_mb | round(0) | int ~ ' MB') if b.size_mb else '?'),
+        'locations': (b.locations or []) | join(', '),
+        'missing': (b.missing or []) | join(', ')
+      }] %}
+    {% endfor %}
+    {{ ns.out }}
+  backup_missing: >-
+    {{ backup_rows[0].missing if backup_rows | count > 0 else '' }}
   ignore_label: !input ignore_label
+  stale_temp_hours: !input stale_temp_hours
 
   ignored: >-
     {% set lid = label_id(ignore_label) %}
@@ -213,6 +266,21 @@ variables:
     {% endfor %}
     {{ ns.out | unique | sort }}
 
+  stale_temps: >-
+    {% set cut = now() - timedelta(hours = stale_temp_hours | float(8)) %}
+    {% set ns = namespace(out=[]) %}
+    {% for s in states.sensor
+         | selectattr('attributes.device_class', 'defined')
+         | selectattr('attributes.device_class', 'eq', 'temperature')
+         | rejectattr('entity_id', 'in', ignored) %}
+      {% if is_number(s.state) and s.last_changed < cut %}
+        {% set h = ((now() - s.last_changed).total_seconds() / 3600) | round(0) | int %}
+        {% set ns.out = ns.out + [s.name ~ ((' (' ~ area_name(s.entity_id) ~ ')') if area_name(s.entity_id) else '') ~ ': '
+             ~ (s.state | float | round(1)) ~ (s.attributes.unit_of_measurement or '') ~ ' for ' ~ h ~ 'h'] %}
+      {% endif %}
+    {% endfor %}
+    {{ ns.out | sort }}
+
   pending_updates: >-
     {% set ns = namespace(out=[]) %}
     {% for s in states.update | selectattr('state', 'eq', 'on') | rejectattr('entity_id', 'in', ignored) %}
@@ -223,13 +291,14 @@ variables:
 
   has_alerts: >-
     {{ low_batteries | count > 0 or disk_alert or unavailable_devices | count > 0
-       or pending_updates | count > 0 }}
+       or pending_updates | count > 0 or stale_temps | count > 0 or backup_critical or backup_missing != '' }}
   is_always_day: >-
     {{ now().strftime('%a') | lower == always_day }}
 
   subject: >-
-    {% set n = low_batteries | count + unavailable_devices | count + pending_updates | count + (1 if disk_alert else 0) %}
-    {{ instance_name }}-HA: {{ (n ~ ' item' ~ ('s' if n != 1 else '') ~ ' need attention') if has_alerts else 'All good' }} ({{ now().strftime('%a %b %-d') }})
+    {% set n = low_batteries | count + unavailable_devices | count + pending_updates | count + stale_temps | count + (1 if disk_alert else 0) + (1 if backup_critical else 0) + (1 if backup_missing else 0) %}
+    {%- if backup_critical %}{{ instance_name }}-HA: CRITICAL, {{ ('no successful backup in ' ~ (backup_age_days | round(0) | int) ~ ' days') if backup_age_days >= 0 else 'no successful backup found' }} ({{ now().strftime('%a %b %-d') }}){% else %}
+    {{ instance_name }}-HA: {{ (n ~ ' item' ~ ('s' if n != 1 else '') ~ ' need attention') if has_alerts else 'All good' }} ({{ now().strftime('%a %b %-d') }}){% endif %}
 
   body: |-
     {%- set ver = namespace(core='?', os='?', sup='?') -%}
@@ -259,12 +328,27 @@ variables:
     - {{ d }}
     {%- endfor %}
     {% endif %}
+    {%- if stale_temps | count > 0 %}
+    TEMPERATURE SENSORS NOT CHANGING ({{ stale_temp_hours }}+ h): {{ stale_temps | count }}
+    {%- for t in stale_temps %}
+    - {{ t }}
+    {%- endfor %}
+    {% endif %}
     {%- if pending_updates | count > 0 %}
     UPDATES AVAILABLE: {{ pending_updates | count }}
     {%- for u in pending_updates %}
     - {{ u }}
     {%- endfor %}
     {% endif %}
+    BACKUPS{% if backup_critical %} - CRITICAL{% endif %}
+    - Last successful: {{ (as_local(as_datetime(backup_last)).strftime('%a %b %-d, %-I:%M %p') ~ ' (' ~ backup_age_days ~ ' days ago)') if backup_last else 'none found' }}
+    {%- if backup_missing %}
+    - Latest backup is missing from: {{ backup_missing }}
+    {%- endif %}
+    {%- for b in backup_rows %}
+    - {{ b.when }} | {{ b.size }} | {{ b.locations }}{% if b.missing %} (missing: {{ b.missing }}){% endif %}
+    {%- endfor %}
+
     ----------------------------------------
     SYSTEM
     Disk: {{ disk_used_pct }}% used, {{ disk_free_pct }}% free ({{ states(disk_used_sensor) }} {{ state_attr(disk_used_sensor, 'unit_of_measurement') or '' }} used, {{ states(disk_free_sensor) }} {{ state_attr(disk_free_sensor, 'unit_of_measurement') or '' }} free)
@@ -283,14 +367,15 @@ variables:
     {%- if s.entity_id == 'update.home_assistant_operating_system_update' %}{% set ver.os = s.attributes.installed_version %}{% endif -%}
     {%- if s.entity_id == 'update.home_assistant_supervisor_update' %}{% set ver.sup = s.attributes.installed_version %}{% endif -%}
     {%- endfor -%}
-    {%- set n = low_batteries | count + unavailable_devices | count + pending_updates | count + (1 if disk_alert else 0) -%}
+    {%- set n = low_batteries | count + unavailable_devices | count + pending_updates | count + stale_temps | count + (1 if disk_alert else 0) + (1 if backup_critical else 0) + (1 if backup_missing else 0) -%}
     {%- set url = (instance_url | default('', true) | string).rstrip('/') -%}
     {%- set font = "-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,Helvetica,Arial,sans-serif" -%}
-    {%- set accent = '#F59E0B' if has_alerts else '#10B981' -%}
+    {%- set accent = '#EF4444' if backup_critical else ('#F59E0B' if has_alerts else '#10B981') -%}
+    {%- set bcol = '#EF4444' if backup_critical else ('#F59E0B' if backup_missing else '#10B981') -%}
     {%- set dpct = [[disk_used_pct | float(0), 0] | max, 100] | min -%}
     {%- set dcol = '#EF4444' if dpct >= 90 else ('#F59E0B' if dpct >= 80 else '#3B82F6') -%}
     {%- macro tile(label, value, color) -%}
-    <td width="25%" style="padding:6px;"><table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="background:#F8FAFC;border:1px solid #E2E8F0;border-radius:12px;"><tr><td style="padding:14px 10px;text-align:center;font-family:{{ font }};"><div style="font-size:26px;font-weight:700;color:{{ color }};line-height:1.1;">{{ value }}</div><div style="font-size:11px;letter-spacing:.06em;text-transform:uppercase;color:#64748B;margin-top:6px;">{{ label }}</div></td></tr></table></td>
+    <td width="20%" style="padding:5px;"><table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="background:#F8FAFC;border:1px solid #E2E8F0;border-radius:12px;"><tr><td style="padding:14px 10px;text-align:center;font-family:{{ font }};"><div style="font-size:24px;font-weight:700;color:{{ color }};line-height:1.1;">{{ value }}</div><div style="font-size:11px;letter-spacing:.06em;text-transform:uppercase;color:#64748B;margin-top:6px;">{{ label }}</div></td></tr></table></td>
     {%- endmacro -%}
     {%- macro section(title, color, items, icon, link='') -%}
     <tr><td style="padding:8px 24px;"><table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="border:1px solid #E2E8F0;border-radius:12px;border-left:4px solid {{ color }};"><tr><td style="padding:14px 16px 6px;font-family:{{ font }};font-size:15px;font-weight:700;color:#0F172A;">{{ icon }}&nbsp; {{ title }} <span style="display:inline-block;background:{{ color }};color:#fff;border-radius:999px;font-size:11px;padding:2px 8px;margin-left:6px;vertical-align:middle;">{{ items | count }}</span>{% if url and link %}<a href="{{ url }}{{ link }}" style="float:right;font-size:12px;font-weight:600;color:#3B82F6;text-decoration:none;">View &rarr;</a>{% endif %}</td></tr>
@@ -304,20 +389,28 @@ variables:
     <tr><td style="background:#0F172A;padding:24px;font-family:{{ font }};">
     <table role="presentation" width="100%" cellpadding="0" cellspacing="0"><tr>
     <td style="font-family:{{ font }};"><div style="font-size:12px;letter-spacing:.12em;text-transform:uppercase;color:#94A3B8;">Daily Health Report</div><div style="font-size:24px;font-weight:700;color:#FFFFFF;margin-top:4px;">{{ instance_name }}-HA</div><div style="font-size:13px;color:#CBD5E1;margin-top:4px;">{{ now().strftime('%A, %B %-d, %Y &middot; %-I:%M %p') }}</div>{% if url %}<div style="margin-top:14px;"><a href="{{ url }}" style="display:inline-block;background:#3B82F6;color:#FFFFFF;text-decoration:none;font-size:13px;font-weight:600;border-radius:8px;padding:8px 14px;">Open {{ instance_name }}-HA &rarr;</a></div>{% endif %}</td>
-    <td align="right" valign="top"><span style="display:inline-block;background:{{ accent }};color:#0F172A;font-family:{{ font }};font-size:13px;font-weight:700;border-radius:999px;padding:7px 14px;white-space:nowrap;">{{ (n ~ (' item needs attention' if n == 1 else ' items need attention')) if has_alerts else 'All good' }}</span></td>
+    <td align="right" valign="top"><span style="display:inline-block;background:{{ accent }};color:#0F172A;font-family:{{ font }};font-size:13px;font-weight:700;border-radius:999px;padding:7px 14px;white-space:nowrap;">{{ 'CRITICAL: Backups' if backup_critical else ((n ~ (' item needs attention' if n == 1 else ' items need attention')) if has_alerts else 'All good') }}</span></td>
     </tr></table></td></tr>
     <tr><td style="padding:16px 18px 4px;"><table role="presentation" width="100%" cellpadding="0" cellspacing="0"><tr>
     {{ tile('Low Batteries', low_batteries | count, '#EF4444' if low_batteries | count else '#10B981') }}
     {{ tile('Offline', unavailable_devices | count, '#F59E0B' if unavailable_devices | count else '#10B981') }}
     {{ tile('Updates', pending_updates | count, '#3B82F6' if pending_updates | count else '#10B981') }}
+    {{ tile('Last Backup', ((backup_age_days | round(0) | int) ~ 'd') if backup_age_days >= 1 else ('Today' if backup_age_days >= 0 else 'None'), bcol) }}
     {{ tile('Disk Free', (disk_free_pct | round(0) | int ~ '%') if disk_free_pct >= 0 else '?', '#EF4444' if disk_alert else '#10B981') }}
     </tr></table></td></tr>
     {%- if not has_alerts %}
     <tr><td style="padding:8px 24px;"><table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="background:#ECFDF5;border:1px solid #A7F3D0;border-radius:12px;"><tr><td style="padding:16px;font-family:{{ font }};font-size:15px;color:#065F46;">&#10004;&nbsp; Nothing needs attention today.</td></tr></table></td></tr>
     {%- endif %}
+    <tr><td style="padding:8px 24px;"><table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="border:1px solid {{ '#FECACA' if backup_critical else '#E2E8F0' }};border-radius:12px;border-left:4px solid {{ bcol }};{{ 'background:#FEF2F2;' if backup_critical else '' }}"><tr><td style="padding:14px 16px 6px;font-family:{{ font }};font-size:15px;font-weight:700;color:#0F172A;">&#128452;&#65039;&nbsp; Backups {% if backup_critical %}<span style="display:inline-block;background:#EF4444;color:#fff;border-radius:999px;font-size:11px;padding:2px 8px;margin-left:6px;vertical-align:middle;">CRITICAL</span>{% elif backup_missing %}<span style="display:inline-block;background:#F59E0B;color:#fff;border-radius:999px;font-size:11px;padding:2px 8px;margin-left:6px;vertical-align:middle;">INCOMPLETE</span>{% endif %}{% if url %}<a href="{{ url }}/config/backup" style="float:right;font-size:12px;font-weight:600;color:#3B82F6;text-decoration:none;">View &rarr;</a>{% endif %}</td></tr>
+    <tr><td style="padding:2px 16px 8px;font-family:{{ font }};font-size:13px;color:{{ '#B91C1C' if backup_critical else '#475569' }};">{% if backup_last %}Last successful backup {{ as_local(as_datetime(backup_last)).strftime('%a %b %-d, %-I:%M %p') }} ({{ 'today' if backup_age_days < 1 else ((backup_age_days | round(0) | int) ~ ' days ago') }}){% if backup_critical %}, older than {{ backup_max_days }} days.{% endif %}{% else %}No successful backup found.{% endif %}{% if backup_missing %}<br><span style="color:#B45309;">Latest backup is missing from: <b>{{ backup_missing }}</b></span>{% endif %}</td></tr>
+    {%- for b in backup_rows %}
+    <tr><td style="padding:8px 16px;border-top:1px solid #F1F5F9;"><table role="presentation" width="100%" cellpadding="0" cellspacing="0"><tr><td style="font-family:{{ font }};font-size:14px;color:#334155;">{{ b.when }}<div style="font-size:12px;color:#64748B;margin-top:2px;">{{ b.locations }}{% if b.missing %} &middot; <span style="color:#B45309;">missing {{ b.missing }}</span>{% endif %}</div></td><td align="right" valign="top" style="font-family:{{ font }};font-size:13px;color:#64748B;white-space:nowrap;">{{ b.size }}</td></tr></table></td></tr>
+    {%- endfor %}
+    <tr><td style="height:8px;font-size:0;">&nbsp;</td></tr></table></td></tr>
     {%- if disk_alert %}{{ section('Low Disk Space', '#EF4444', ['Free space: ' ~ disk_free_pct ~ '% (alert below ' ~ disk_threshold ~ '%)'], '&#128190;', '/config/storage') }}{% endif %}
     {%- if low_batteries | count %}{{ section('Low Batteries', '#EF4444', low_batteries, '&#128267;', '/config/entities') }}{% endif %}
     {%- if unavailable_devices | count %}{{ section('Unavailable Devices', '#F59E0B', unavailable_devices, '&#9888;&#65039;', '/config/devices/dashboard') }}{% endif %}
+    {%- if stale_temps | count %}{{ section('Temperature Sensors Not Changing (' ~ stale_temp_hours ~ '+ h)', '#8B5CF6', stale_temps, '&#127777;&#65039;', '/config/entities') }}{% endif %}
     {%- if pending_updates | count %}{{ section('Updates Available', '#3B82F6', pending_updates, '&#11014;&#65039;', '/config/updates') }}{% endif %}
     <tr><td style="padding:8px 24px 4px;"><table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="background:#F8FAFC;border:1px solid #E2E8F0;border-radius:12px;"><tr><td style="padding:16px;font-family:{{ font }};">
     <div style="font-size:12px;letter-spacing:.1em;text-transform:uppercase;color:#64748B;font-weight:700;">System</div>

@@ -17,6 +17,13 @@ blueprint:
       default: HA
       selector:
         text:
+    instance_url:
+      name: Instance URL
+      description: Link to this Home Assistant, e.g. https://ha.jonathanandamanda.com
+      default: ""
+      selector:
+        text:
+          type: url
     send_time:
       name: Send Time
       default: "08:00:00"
@@ -137,6 +144,7 @@ triggers:
 
 variables:
   instance_name: !input instance_name
+  instance_url: !input instance_url
   always_day: !input always_send_weekday
   email_method: !input email_method
   notify_action: !input notify_action
@@ -265,7 +273,8 @@ variables:
     Operating System: {{ ver.os }}
     Entities: {{ states | list | count }} | Automations: {{ states.automation | list | count }}
 
-    To leave something out of this report, give it the label "{{ ignore_label }}".
+    {% if instance_url %}Open {{ instance_name }}-HA: {{ instance_url }}
+    {% endif %}To leave something out of this report, give it the label "{{ ignore_label }}".
 
   html: |-
     {%- set ver = namespace(core='?', os='?', sup='?') -%}
@@ -275,6 +284,7 @@ variables:
     {%- if s.entity_id == 'update.home_assistant_supervisor_update' %}{% set ver.sup = s.attributes.installed_version %}{% endif -%}
     {%- endfor -%}
     {%- set n = low_batteries | count + unavailable_devices | count + pending_updates | count + (1 if disk_alert else 0) -%}
+    {%- set url = (instance_url | default('', true) | string).rstrip('/') -%}
     {%- set font = "-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,Helvetica,Arial,sans-serif" -%}
     {%- set accent = '#F59E0B' if has_alerts else '#10B981' -%}
     {%- set dpct = [[disk_used_pct | float(0), 0] | max, 100] | min -%}
@@ -282,8 +292,8 @@ variables:
     {%- macro tile(label, value, color) -%}
     <td width="25%" style="padding:6px;"><table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="background:#F8FAFC;border:1px solid #E2E8F0;border-radius:12px;"><tr><td style="padding:14px 10px;text-align:center;font-family:{{ font }};"><div style="font-size:26px;font-weight:700;color:{{ color }};line-height:1.1;">{{ value }}</div><div style="font-size:11px;letter-spacing:.06em;text-transform:uppercase;color:#64748B;margin-top:6px;">{{ label }}</div></td></tr></table></td>
     {%- endmacro -%}
-    {%- macro section(title, color, items, icon) -%}
-    <tr><td style="padding:8px 24px;"><table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="border:1px solid #E2E8F0;border-radius:12px;border-left:4px solid {{ color }};"><tr><td style="padding:14px 16px 6px;font-family:{{ font }};font-size:15px;font-weight:700;color:#0F172A;">{{ icon }}&nbsp; {{ title }} <span style="display:inline-block;background:{{ color }};color:#fff;border-radius:999px;font-size:11px;padding:2px 8px;margin-left:6px;vertical-align:middle;">{{ items | count }}</span></td></tr>
+    {%- macro section(title, color, items, icon, link='') -%}
+    <tr><td style="padding:8px 24px;"><table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="border:1px solid #E2E8F0;border-radius:12px;border-left:4px solid {{ color }};"><tr><td style="padding:14px 16px 6px;font-family:{{ font }};font-size:15px;font-weight:700;color:#0F172A;">{{ icon }}&nbsp; {{ title }} <span style="display:inline-block;background:{{ color }};color:#fff;border-radius:999px;font-size:11px;padding:2px 8px;margin-left:6px;vertical-align:middle;">{{ items | count }}</span>{% if url and link %}<a href="{{ url }}{{ link }}" style="float:right;font-size:12px;font-weight:600;color:#3B82F6;text-decoration:none;">View &rarr;</a>{% endif %}</td></tr>
     {%- for i in items %}{% set parts = i.split(': ', 1) %}<tr><td style="padding:7px 16px;font-family:{{ font }};font-size:14px;color:#334155;border-top:1px solid #F1F5F9;"><table role="presentation" width="100%" cellpadding="0" cellspacing="0"><tr><td style="font-family:{{ font }};font-size:14px;color:#334155;">{{ parts[0] }}</td>{% if parts | count > 1 %}<td align="right" style="font-family:{{ font }};font-size:13px;color:#64748B;white-space:nowrap;">{{ parts[1] | replace(' -> ', ' &rarr; ') }}</td>{% endif %}</tr></table></td></tr>{% endfor %}
     <tr><td style="height:8px;font-size:0;">&nbsp;</td></tr></table></td></tr>
     {%- endmacro -%}
@@ -293,7 +303,7 @@ variables:
     <table role="presentation" width="600" cellpadding="0" cellspacing="0" style="max-width:600px;width:100%;background:#FFFFFF;border-radius:16px;overflow:hidden;box-shadow:0 4px 18px rgba(15,23,42,.08);">
     <tr><td style="background:#0F172A;padding:24px;font-family:{{ font }};">
     <table role="presentation" width="100%" cellpadding="0" cellspacing="0"><tr>
-    <td style="font-family:{{ font }};"><div style="font-size:12px;letter-spacing:.12em;text-transform:uppercase;color:#94A3B8;">Daily Health Report</div><div style="font-size:24px;font-weight:700;color:#FFFFFF;margin-top:4px;">{{ instance_name }}-HA</div><div style="font-size:13px;color:#CBD5E1;margin-top:4px;">{{ now().strftime('%A, %B %-d, %Y &middot; %-I:%M %p') }}</div></td>
+    <td style="font-family:{{ font }};"><div style="font-size:12px;letter-spacing:.12em;text-transform:uppercase;color:#94A3B8;">Daily Health Report</div><div style="font-size:24px;font-weight:700;color:#FFFFFF;margin-top:4px;">{{ instance_name }}-HA</div><div style="font-size:13px;color:#CBD5E1;margin-top:4px;">{{ now().strftime('%A, %B %-d, %Y &middot; %-I:%M %p') }}</div>{% if url %}<div style="margin-top:14px;"><a href="{{ url }}" style="display:inline-block;background:#3B82F6;color:#FFFFFF;text-decoration:none;font-size:13px;font-weight:600;border-radius:8px;padding:8px 14px;">Open {{ instance_name }}-HA &rarr;</a></div>{% endif %}</td>
     <td align="right" valign="top"><span style="display:inline-block;background:{{ accent }};color:#0F172A;font-family:{{ font }};font-size:13px;font-weight:700;border-radius:999px;padding:7px 14px;white-space:nowrap;">{{ (n ~ (' item needs attention' if n == 1 else ' items need attention')) if has_alerts else 'All good' }}</span></td>
     </tr></table></td></tr>
     <tr><td style="padding:16px 18px 4px;"><table role="presentation" width="100%" cellpadding="0" cellspacing="0"><tr>
@@ -305,10 +315,10 @@ variables:
     {%- if not has_alerts %}
     <tr><td style="padding:8px 24px;"><table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="background:#ECFDF5;border:1px solid #A7F3D0;border-radius:12px;"><tr><td style="padding:16px;font-family:{{ font }};font-size:15px;color:#065F46;">&#10004;&nbsp; Nothing needs attention today.</td></tr></table></td></tr>
     {%- endif %}
-    {%- if disk_alert %}{{ section('Low Disk Space', '#EF4444', ['Free space: ' ~ disk_free_pct ~ '% (alert below ' ~ disk_threshold ~ '%)'], '&#128190;') }}{% endif %}
-    {%- if low_batteries | count %}{{ section('Low Batteries', '#EF4444', low_batteries, '&#128267;') }}{% endif %}
-    {%- if unavailable_devices | count %}{{ section('Unavailable Devices', '#F59E0B', unavailable_devices, '&#9888;&#65039;') }}{% endif %}
-    {%- if pending_updates | count %}{{ section('Updates Available', '#3B82F6', pending_updates, '&#11014;&#65039;') }}{% endif %}
+    {%- if disk_alert %}{{ section('Low Disk Space', '#EF4444', ['Free space: ' ~ disk_free_pct ~ '% (alert below ' ~ disk_threshold ~ '%)'], '&#128190;', '/config/storage') }}{% endif %}
+    {%- if low_batteries | count %}{{ section('Low Batteries', '#EF4444', low_batteries, '&#128267;', '/config/entities') }}{% endif %}
+    {%- if unavailable_devices | count %}{{ section('Unavailable Devices', '#F59E0B', unavailable_devices, '&#9888;&#65039;', '/config/devices/dashboard') }}{% endif %}
+    {%- if pending_updates | count %}{{ section('Updates Available', '#3B82F6', pending_updates, '&#11014;&#65039;', '/config/updates') }}{% endif %}
     <tr><td style="padding:8px 24px 4px;"><table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="background:#F8FAFC;border:1px solid #E2E8F0;border-radius:12px;"><tr><td style="padding:16px;font-family:{{ font }};">
     <div style="font-size:12px;letter-spacing:.1em;text-transform:uppercase;color:#64748B;font-weight:700;">System</div>
     <div style="font-size:14px;color:#0F172A;margin-top:12px;font-weight:600;">Disk &middot; {{ dpct | round(1) }}% used</div>
@@ -320,7 +330,7 @@ variables:
     <tr><td style="padding:4px 0;color:#64748B;">Operating System</td><td align="right" style="padding:4px 0;font-weight:600;">{{ ver.os }}</td></tr>
     <tr><td style="padding:4px 0;color:#64748B;">Entities &middot; Automations</td><td align="right" style="padding:4px 0;font-weight:600;">{{ states | list | count }} &middot; {{ states.automation | list | count }}</td></tr>
     </table></td></tr></table></td></tr>
-    <tr><td style="padding:16px 24px 24px;font-family:{{ font }};font-size:12px;color:#94A3B8;text-align:center;">To leave something out of this report, give it the label &ldquo;{{ ignore_label }}&rdquo;.<br>Sent by the Daily Health Email blueprint.</td></tr>
+    <tr><td style="padding:16px 24px 24px;font-family:{{ font }};font-size:12px;color:#94A3B8;text-align:center;">To leave something out of this report, give it the label &ldquo;{{ ignore_label }}&rdquo;.<br>Sent by the Daily Health Email blueprint{% if url %} &middot; <a href="{{ url }}" style="color:#64748B;">{{ url | replace('https://','') | replace('http://','') }}</a>{% endif %}.</td></tr>
     </table></td></tr></table></body></html>
 
 conditions: []
@@ -336,7 +346,7 @@ actions:
         Now {{ disk_used_pct }}% used: {{ states(disk_used_sensor) }} {{ state_attr(disk_used_sensor, 'unit_of_measurement') or '' }} used, {{ states(disk_free_sensor) }} {{ state_attr(disk_free_sensor, 'unit_of_measurement') or '' }} free.
         Check Settings > System > Storage, old backups, and the recorder database.{% else %}{{ body }}{% endif %}
       html: >-
-        {% if trigger.id == 'disk_alert' %}{% set f = "-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,Helvetica,Arial,sans-serif" %}<!DOCTYPE html><html><body style="margin:0;background:#EEF2F7;"><table role="presentation" width="100%" cellpadding="0" cellspacing="0"><tr><td align="center" style="padding:24px 12px;"><table role="presentation" width="600" cellpadding="0" cellspacing="0" style="max-width:600px;width:100%;background:#fff;border-radius:16px;overflow:hidden;"><tr><td style="background:#B91C1C;padding:24px;font-family:{{ f }};color:#fff;"><div style="font-size:12px;letter-spacing:.12em;text-transform:uppercase;opacity:.8;">Disk Alert</div><div style="font-size:24px;font-weight:700;margin-top:4px;">{{ instance_name }}-HA disk is {{ disk_used_pct | round(0) | int }}% full</div></td></tr><tr><td style="padding:24px;font-family:{{ f }};font-size:15px;color:#334155;line-height:1.5;">Disk usage just went above <b>{{ trigger.above }}%</b>.<br>{{ states(disk_used_sensor) }} {{ state_attr(disk_used_sensor, 'unit_of_measurement') or '' }} used &middot; {{ states(disk_free_sensor) }} {{ state_attr(disk_free_sensor, 'unit_of_measurement') or '' }} free ({{ disk_free_pct }}%).<br><br>Check Settings &rsaquo; System &rsaquo; Storage, old backups, and the recorder database.</td></tr></table></td></tr></table></body></html>{% else %}{{ html }}{% endif %}
+        {% if trigger.id == 'disk_alert' %}{% set f = "-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,Helvetica,Arial,sans-serif" %}<!DOCTYPE html><html><body style="margin:0;background:#EEF2F7;"><table role="presentation" width="100%" cellpadding="0" cellspacing="0"><tr><td align="center" style="padding:24px 12px;"><table role="presentation" width="600" cellpadding="0" cellspacing="0" style="max-width:600px;width:100%;background:#fff;border-radius:16px;overflow:hidden;"><tr><td style="background:#B91C1C;padding:24px;font-family:{{ f }};color:#fff;"><div style="font-size:12px;letter-spacing:.12em;text-transform:uppercase;opacity:.8;">Disk Alert</div><div style="font-size:24px;font-weight:700;margin-top:4px;">{{ instance_name }}-HA disk is {{ disk_used_pct | round(0) | int }}% full</div></td></tr><tr><td style="padding:24px;font-family:{{ f }};font-size:15px;color:#334155;line-height:1.5;">Disk usage just went above <b>{{ trigger.above }}%</b>.<br>{{ states(disk_used_sensor) }} {{ state_attr(disk_used_sensor, 'unit_of_measurement') or '' }} used &middot; {{ states(disk_free_sensor) }} {{ state_attr(disk_free_sensor, 'unit_of_measurement') or '' }} free ({{ disk_free_pct }}%).<br><br>Check Settings &rsaquo; System &rsaquo; Storage, old backups, and the recorder database.{% if instance_url %}<br><br><a href="{{ instance_url | string | trim('/') }}/config/storage" style="display:inline-block;background:#B91C1C;color:#fff;text-decoration:none;font-weight:600;border-radius:8px;padding:10px 16px;">Open Storage on {{ instance_name }}-HA &rarr;</a>{% endif %}</td></tr></table></td></tr></table></body></html>{% else %}{{ html }}{% endif %}
   - condition: template
     value_template: "{{ send }}"
   - if:

@@ -28,7 +28,7 @@ Subject lines start with the instance short name, e.g. `JD-HA:`, `Tina-HA:`, `DE
 1. Settings > Automations & Scenes > Blueprints > Import Blueprint, and paste:
    `https://github.com/jduncc/ha-blueprints/blob/main/blueprints/automation/jduncc/daily_health_email.yaml`
 2. Enable the System Monitor sensors "Disk usage /", "Disk free /" and "Disk use /".
-3. Create an automation from the blueprint and fill in the instance short name,
+3. Create an automation from the blueprint and fill in the instance short name, the instance URL,
    the email notify entity (SMTP) or notify action (Google Mail), and the disk sensors.
 4. To leave anything out, create a label named "Ignore Health" and add it to the
    device or entity.
